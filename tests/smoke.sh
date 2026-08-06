@@ -7,6 +7,31 @@ python3 -m py_compile "$ROOT/bin/codex-profile-manager.py"
 python3 -m py_compile "$ROOT/bin/send_buttons.py"
 python3 -m py_compile "$ROOT/bin/gptprof_autoswitch.py"
 
+ROOT="$ROOT" python3 - <<'PY'
+import importlib.util
+import os
+from pathlib import Path
+
+path = Path(os.environ["ROOT"]) / "bin" / "gptprof_autoswitch.py"
+spec = importlib.util.spec_from_file_location("gptprof_autoswitch", path)
+module = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
+spec.loader.exec_module(module)
+
+cases = [
+    ({"secondary_left": 23}, False),
+    ({"secondary_left": 23, "usage_error": "usage TimeoutError"}, False),
+    ({"secondary_left": 23, "usage_error": "usage 429"}, False),
+    ({"secondary_left": 23, "usage_error": "token_invalidated"}, True),
+    ({"secondary_left": 5}, True),
+    ({"primary_left": 4, "secondary_left": 23}, True),
+]
+for usage, expected in cases:
+    assert module.should_switch(usage) is expected, (usage, expected)
+assert module.score({"primary_left": None, "secondary_left": 23}) == 23
+print("autoswitch decision tests: ok")
+PY
+
 echo "=== JS syntax ==="
 if command -v node >/dev/null 2>&1; then
   node --check "$ROOT/plugin/index.js"

@@ -21,7 +21,7 @@ Hermes-native skill for ChatGPT profile management: Telegram card with inline bu
 | `/mmfast` | Switch back to `MiniMax-M2.7` with high reasoning, **persistent** (`--global`) |
 | `/gptprof status` | Full CLI status via `codex-profile-manager.py status` |
 | `/gptprof refresh` | Force-refresh usage cache |
-| `/gptprof autoswitch` | Run autoswitch logic (switches when active 5h or weekly remaining is ≤5%, or usage/auth error appears) |
+| `/gptprof autoswitch` | Run autoswitch logic (switches when active 5h or weekly remaining is ≤5%, or OpenAI returns an explicit terminal OAuth error; transient timeout/429/5xx probe errors never count as quota exhaustion) |
 
 ## How the Card Works
 
@@ -127,10 +127,10 @@ Run the autoswitch script every 5 minutes if you want automatic profile rotation
 
 Behavior:
 
-- checks active profile usage for both `primary_window` (5h) and `secondary_window` (weekly);
+- classifies available windows by duration (`<=21600s` for 5h, `>=518400s` for weekly) instead of trusting primary/secondary names;
 - switches when either remaining window is `<= GPTPROF_AUTOSWITCH_THRESHOLD` (default `5`);
-- also switches if the active profile returns a usage/auth error;
-- chooses the healthiest available profile by highest `min(5h_left, week_left)`;
+- also switches on explicit terminal OAuth errors (`token_invalidated`, `token_revoked`, `token_expired`), but not on transient timeout/429/5xx probe failures;
+- chooses the healthiest available profile by the lowest remaining percentage across the windows OpenAI actually returned;
 - switches **auth only** and does not change the current model/provider route;
 - stays silent on no-op, printing stdout only on a switch or when no healthy alternative exists.
 
@@ -201,7 +201,9 @@ When this skill is invoked, return one of:
 - a concise status/autoswitch result from `bin/codex-profile-manager.py` or `bin/gptprof_autoswitch.py`;
 - a setup/configuration checklist that keeps all OAuth tokens and Telegram tokens outside git.
 
-Never print `access_token`, `refresh_token`, Telegram bot tokens, or raw `auth.json` contents in chat output.
+`/gptprof` reports only percentages and reset times returned by OpenAI; it never invents a missing 5h or weekly window. Autoswitch stays silent when no action is needed and on transient usage-probe failures. Switch notifications name the old/new profile and exact available quota values; no-candidate alerts distinguish low quota from terminal OAuth failure.
+
+Never print `access_token`, `refresh_token`, Telegram bot tokens, cookies, account IDs, or raw `auth.json` contents in chat output.
 
 ## Quick Test Checklist
 
@@ -209,13 +211,18 @@ Before publishing changes:
 
 - [ ] `python3 -m py_compile bin/*.py` passes.
 - [ ] `node --check plugin/index.js` passes when Node is available.
-- [ ] `bash tests/smoke.sh` passes.
+- [ ] `bash tests/smoke.sh` passes, including transient-error and terminal-auth decision tests.
+- [ ] A healthy profile with 23% remaining does not switch or print an alert.
+- [ ] A timeout/429/5xx usage error does not switch or print a quota warning.
+- [ ] `token_invalidated` and a real `<=5%` window still trigger failover when a healthier profile exists.
 - [ ] Public hygiene scan finds no private operator names, chat IDs, host paths, or real-looking tokens.
 - [ ] Any profile examples use placeholders such as `profile1`, not real account slugs or emails.
+- [ ] `git diff --check` and the create-skill workflow guard pass before publishing.
 
 ## Done Criteria
 
 - [ ] Runtime scripts are portable and configured by env vars (`HERMES_AUTH`, `HERMES_HCP`, `GPTPROF_CHAT_ID`).
 - [ ] Public docs describe a generic install, not a private deployment.
-- [ ] Smoke tests include both syntax checks and public-hygiene checks.
+- [ ] Live and public autoswitch scripts agree: healthy quota and transient failures stay silent; low quota and terminal OAuth errors can trigger failover.
+- [ ] Smoke tests include syntax, decision-semantics, and public-hygiene checks.
 - [ ] Repository has no committed OAuth tokens, bot tokens, private keys, personal chat IDs, or private host paths.

@@ -22,6 +22,13 @@ SEND_BUTTONS = Path(os.getenv("GPTPROF_SEND_BUTTONS", str(HERE / "send_buttons.p
 AUTH_PATH = Path(os.getenv("HERMES_AUTH", "/home/hermes/.hermes/auth.json"))
 THRESHOLD = int(os.getenv("GPTPROF_AUTOSWITCH_THRESHOLD", "5"))
 LOCK_PATH = Path(os.getenv("GPTPROF_AUTOSWITCH_LOCK", "/tmp/gptprof-autoswitch.lock"))
+AUTH_ERROR_MARKERS = (
+    "token_invalidated",
+    "token_revoked",
+    "token_expired",
+    "invalid_token",
+    "unauthorized",
+)
 STATE_PATH = Path(os.getenv("GPTPROF_AUTOSWITCH_STATE", "/tmp/gptprof_autoswitch_state.json"))
 
 spec = importlib.util.spec_from_file_location("gptprof_send_buttons", SEND_BUTTONS)
@@ -35,19 +42,32 @@ def pct(value: Any) -> int | None:
     return value if isinstance(value, int) else None
 
 
+def usage_error(usage: dict[str, Any]) -> str | None:
+    value = str(usage.get("usage_error") or "").strip()
+    return value or None
+
+
+def is_terminal_auth_error(usage: dict[str, Any]) -> bool:
+    error = (usage_error(usage) or "").lower()
+    return bool(error) and any(marker in error for marker in AUTH_ERROR_MARKERS)
+
+
 def score(usage: dict[str, Any]) -> int:
     p = pct(usage.get("primary_left"))
     s = pct(usage.get("secondary_left"))
-    if p is None or s is None or usage.get("usage_error"):
+    if usage_error(usage):
         return -1
-    return min(p, s)
+    available = [value for value in (p, s) if value is not None]
+    return min(available) if available else -1
 
 
 def should_switch(usage: dict[str, Any]) -> bool:
     p = pct(usage.get("primary_left"))
     s = pct(usage.get("secondary_left"))
-    if usage.get("usage_error"):
-        return True
+    if usage_error(usage):
+        # A transient usage probe failure is not quota exhaustion. Only an
+        # explicit terminal OAuth error may trigger profile failover.
+        return is_terminal_auth_error(usage)
     return (p is not None and p <= THRESHOLD) or (s is not None and s <= THRESHOLD)
 
 
@@ -201,10 +221,19 @@ async def main() -> int:
         if not candidates:
             if now - float(state.get("last_no_candidate_at") or 0) > 3600:
                 state["last_no_candidate_at"] = now
+                state["last_no_candidate_usage"] = current_usage
                 save_state(state)
+                err = usage_error(current_usage)
+                if err:
+                    reason = f"terminal auth error={err}"
+                else:
+                    reason = (
+                        f"quota low (5h={current_usage.get('primary_left')}%, "
+                        f"week={current_usage.get('secondary_left')}%)"
+                    )
                 print(
-                    f"⚠️ gptprof autoswitch: {current} below {THRESHOLD}%/error, "
-                    "but no healthy alternative profile found."
+                    f"⚠️ gptprof autoswitch: {current} {reason}; "
+                    f"no alternative profile above {THRESHOLD}%."
                 )
             return 0
 
