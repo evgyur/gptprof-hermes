@@ -11,11 +11,13 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
 
 import aiohttp
+import yaml
 
 HERE = Path(__file__).resolve().parent
 SEND_BUTTONS = Path(os.getenv("GPTPROF_SEND_BUTTONS", str(HERE / "send_buttons.py")))
@@ -30,6 +32,16 @@ AUTH_ERROR_MARKERS = (
     "unauthorized",
 )
 STATE_PATH = Path(os.getenv("GPTPROF_AUTOSWITCH_STATE", "/tmp/gptprof_autoswitch_state.json"))
+PREFERENCE_PATH = Path(
+    os.getenv("GPTPROF_CODEX_PREFERENCE", str(AUTH_PATH.parent / "codex-account-preference.json"))
+)
+MIRROR_MANIFEST_PATH = Path(
+    os.getenv(
+        "GPTPROF_AUTOSWITCH_MIRRORS",
+        str(AUTH_PATH.parent / "gptprof-autoswitch-profiles.json"),
+    )
+)
+_PROFILE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 spec = importlib.util.spec_from_file_location("gptprof_send_buttons", SEND_BUTTONS)
 if spec is None or spec.loader is None:
@@ -84,6 +96,141 @@ def save_state(state: dict[str, Any]) -> None:
     tmp.replace(STATE_PATH)
 
 
+def native_preference_slug(
+    profiles: dict[str, dict[str, Any]],
+    *,
+    auth_path: Path | None = None,
+    preference_path: Path | None = None,
+) -> str | None:
+    target_auth_path = Path(auth_path or AUTH_PATH)
+    target_preference_path = Path(preference_path or PREFERENCE_PATH)
+    try:
+        if target_preference_path.is_symlink() or not target_preference_path.is_file():
+            return None
+        preference = json.loads(target_preference_path.read_text(encoding="utf-8"))
+        entry_id = preference.get("entry_id") if preference.get("version") == 1 else None
+        auth = gptprof.load_json(str(target_auth_path), {})
+        rows = (auth.get("credential_pool") or {}).get("openai-codex") or []
+        matches = [row for row in rows if isinstance(row, dict) and row.get("id") == entry_id]
+        if len(matches) != 1:
+            return None
+        slug = matches[0].get("profile") or matches[0].get("label")
+        profile = profiles.get(slug) if isinstance(slug, str) else None
+        return slug if isinstance(profile, dict) and profile.get("access_token") else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def set_native_preference(
+    slug: str,
+    *,
+    auth_path: Path | None = None,
+    preference_path: Path | None = None,
+) -> None:
+    target_auth_path = Path(auth_path or AUTH_PATH)
+    target_preference_path = Path(preference_path or PREFERENCE_PATH)
+    auth = gptprof.load_json(str(target_auth_path), {})
+    rows = (auth.get("credential_pool") or {}).get("openai-codex") or []
+    matches = [
+        row for row in rows
+        if isinstance(row, dict)
+        and (row.get("profile") == slug or row.get("label") == slug)
+        and isinstance(row.get("id"), str)
+        and row.get("id")
+    ]
+    if len(matches) != 1:
+        raise RuntimeError(f"native Codex pool has no unique gptprof entry for {slug!r}")
+    payload = {"version": 1, "entry_id": matches[0]["id"]}
+    try:
+        if (
+            not target_preference_path.is_symlink()
+            and json.loads(target_preference_path.read_text(encoding="utf-8")) == payload
+        ):
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    if target_preference_path.is_symlink():
+        raise RuntimeError("refusing to replace symlinked Codex preference")
+    target_preference_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target_preference_path.with_name(f".{target_preference_path.name}.{os.getpid()}.tmp")
+    data = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target_preference_path)
+        os.chmod(target_preference_path, 0o600)
+        directory_fd = os.open(
+            target_preference_path.parent,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+        )
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+    if native_preference_slug(
+        gptprof.load_profiles(),
+        auth_path=target_auth_path,
+        preference_path=target_preference_path,
+    ) != slug:
+        raise RuntimeError(f"native Codex preference verification failed for {slug!r}")
+
+
+def mirror_profile_homes() -> list[Path]:
+    if not MIRROR_MANIFEST_PATH.exists():
+        return []
+    if MIRROR_MANIFEST_PATH.is_symlink():
+        raise RuntimeError("refusing symlinked gptprof mirror manifest")
+    data = json.loads(MIRROR_MANIFEST_PATH.read_text(encoding="utf-8"))
+    names = data.get("profiles") if isinstance(data, dict) and data.get("version") == 1 else None
+    if not isinstance(names, list) or not names:
+        raise RuntimeError("invalid gptprof mirror manifest")
+    homes = []
+    for name in names:
+        if not isinstance(name, str) or not _PROFILE_SLUG.fullmatch(name):
+            raise RuntimeError("invalid gptprof mirror profile")
+        home = AUTH_PATH.parent / "profiles" / name
+        if home.is_symlink() or not home.is_dir():
+            raise RuntimeError(f"missing gptprof mirror profile: {name}")
+        config_path = home / "config.yaml"
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.is_file() else None
+        strategy = ((config or {}).get("credential_pool_strategies") or {}).get("openai-codex")
+        if strategy != "fill_first":
+            raise RuntimeError(f"gptprof mirror profile {name} must use fill_first")
+        homes.append(home)
+    return homes
+
+
+def sync_profile_mirrors(
+    slug: str,
+    profiles: dict[str, dict[str, Any]],
+    *,
+    reset_active_status: bool,
+) -> None:
+    for home in mirror_profile_homes():
+        auth_path = home / "auth.json"
+        selected = gptprof.sync_all_profiles_to_auth(
+            active_slug=slug,
+            profiles=profiles,
+            reset_active_status=reset_active_status,
+            auth_path=auth_path,
+        )
+        if selected != slug:
+            raise RuntimeError(f"failed to synchronize gptprof mirror: {home.name}")
+        set_native_preference(
+            slug,
+            auth_path=auth_path,
+            preference_path=home / "codex-account-preference.json",
+        )
+
+
 def profile_catalog(profiles: dict[str, dict[str, Any]]) -> list[tuple[str, str, str]]:
     if hasattr(gptprof, "profile_catalog"):
         return gptprof.profile_catalog(profiles)
@@ -98,67 +245,18 @@ def profile_catalog(profiles: dict[str, dict[str, Any]]) -> list[tuple[str, str,
     return items
 
 
-def switch_profile_auth(slug: str, profile: dict[str, Any]) -> None:
+def switch_profile_auth(slug: str, profiles: dict[str, dict[str, Any]]) -> None:
     """Switch auth only; do not change model/provider route."""
-    auth = gptprof.load_json(str(AUTH_PATH), {})
-    if not isinstance(auth, dict):
-        auth = {}
-    codex = dict(auth.get("codex") or {})
-    codex.update({
-        "profile": slug,
-        "email": profile.get("email"),
-        "plan": profile.get("plan"),
-        "access_token": profile.get("access_token"),
-        "refresh_token": profile.get("refresh_token"),
-    })
-    auth["codex"] = codex
-
-    providers = auth.setdefault("providers", {})
-    provider_state = providers.setdefault("openai-codex", {})
-    provider_tokens = dict(provider_state.get("tokens") or {})
-    provider_tokens.update({
-        "profile": slug,
-        "email": profile.get("email"),
-        "plan": profile.get("plan"),
-        "access_token": profile.get("access_token"),
-        "refresh_token": profile.get("refresh_token"),
-    })
-    provider_state["tokens"] = provider_tokens
-    provider_state["auth_mode"] = "chatgpt"
-    provider_state.pop("last_auth_error", None)
-    auth["active_provider"] = "openai-codex"
-
-    pool_root = auth.setdefault("credential_pool", {})
-    pool = pool_root.get("openai-codex")
-    if not isinstance(pool, list):
-        pool = []
-    source = f"gptprof:{slug}"
-    selected = {
-        "source": source,
-        "profile": slug,
-        "label": slug,
-        "provider": "openai-codex",
-        "email": profile.get("email"),
-        "plan": profile.get("plan"),
-        "access_token": profile.get("access_token"),
-        "refresh_token": profile.get("refresh_token"),
-        "priority": 0,
-        "last_status": "ok",
-        "last_status_at": time.time(),
-    }
-    rest = []
-    for item in pool:
-        if not isinstance(item, dict):
-            continue
-        item_source = str(item.get("source") or "")
-        item_profile = str(item.get("profile") or item.get("label") or "")
-        if item_source in {source, "device_code"} or item_profile == slug:
-            continue
-        if item.get("priority") == 0:
-            item = {**item, "priority": 10}
-        rest.append(item)
-    pool_root["openai-codex"] = [selected, *rest]
-    gptprof.save_json(str(AUTH_PATH), auth)
+    selected = gptprof.sync_all_profiles_to_auth(
+        active_slug=slug,
+        profiles=profiles,
+        reset_active_status=True,
+        auth_path=AUTH_PATH,
+    )
+    if selected != slug:
+        raise RuntimeError(f"gptprof pool reconciliation selected {selected!r}, expected {slug!r}")
+    set_native_preference(slug)
+    sync_profile_mirrors(slug, profiles, reset_active_status=True)
 
 
 async def collect_usage(profiles: dict[str, dict[str, Any]], catalog: list[tuple[str, str, str]]) -> dict[str, dict[str, Any]]:
@@ -194,7 +292,11 @@ async def main() -> int:
 
         profiles = gptprof.load_profiles()
         catalog = profile_catalog(profiles)
-        current = gptprof.get_current_profile() or (catalog[0][0] if catalog else None)
+        current = (
+            native_preference_slug(profiles)
+            or gptprof.get_current_profile()
+            or (catalog[0][0] if catalog else None)
+        )
         if not current:
             print("gptprof-autoswitch: no current profile")
             return 1
@@ -202,6 +304,17 @@ async def main() -> int:
         usage_map = await collect_usage(profiles, catalog)
         current_usage = usage_map.get(current, {})
         if not should_switch(current_usage):
+            selected = gptprof.sync_all_profiles_to_auth(
+                active_slug=current,
+                profiles=profiles,
+                auth_path=AUTH_PATH,
+            )
+            if selected != current:
+                raise RuntimeError(
+                    f"gptprof pool reconciliation selected {selected!r}, expected {current!r}"
+                )
+            set_native_preference(current)
+            sync_profile_mirrors(current, profiles, reset_active_status=False)
             return 0
 
         candidates = []
@@ -237,8 +350,8 @@ async def main() -> int:
                 )
             return 0
 
-        best_score, target, target_profile = candidates[0]
-        switch_profile_auth(target, target_profile)
+        best_score, target, _target_profile = candidates[0]
+        switch_profile_auth(target, profiles)
         state.update({
             "last_switch_at": now,
             "from": current,

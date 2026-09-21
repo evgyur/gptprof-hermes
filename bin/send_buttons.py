@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 from typing import Any
 
 import aiohttp
@@ -163,6 +164,130 @@ def get_current_profile() -> str | None:
         if isinstance(codex, dict):
             return codex.get("profile")
     return None
+
+
+def _gptprof_pool_entry(
+    slug: str,
+    profile: dict[str, Any],
+    *,
+    priority: int,
+    active: bool,
+    reset_active_status: bool,
+    previous: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    previous = previous if isinstance(previous, dict) else {}
+    entry = {
+        "id": previous.get("id") or f"gptprof-{slug}",
+        "source": f"manual:gptprof:{slug}",
+        "profile": slug,
+        "label": slug,
+        "provider": "openai-codex",
+        "auth_type": "oauth",
+        "email": profile.get("email"),
+        "plan": profile.get("plan"),
+        "access_token": profile.get("access_token"),
+        "refresh_token": profile.get("refresh_token"),
+        "priority": priority,
+        "last_status": "ok" if (active and reset_active_status) else previous.get("last_status"),
+        "last_status_at": time.time() if (active and reset_active_status) else previous.get("last_status_at"),
+    }
+    for key in ("last_error_code", "last_error_reason", "last_error_message", "last_error_reset_at"):
+        if not (active and reset_active_status) and key in previous:
+            entry[key] = previous[key]
+    for key in ("request_count", "input_tokens_total", "output_tokens_total", "total_tokens_total"):
+        if key in previous:
+            entry[key] = previous[key]
+    return entry
+
+
+def sync_all_profiles_to_auth(
+    active_slug: str | None = None,
+    profiles: dict[str, dict[str, Any]] | None = None,
+    *,
+    reset_active_status: bool = False,
+    auth_path: Path | None = None,
+) -> str | None:
+    """Reconcile every managed gptprof account into one isolated auth store."""
+    profiles = profiles if isinstance(profiles, dict) else load_profiles()
+    target_auth_path = Path(auth_path or AUTH_PATH)
+    auth = load_json(str(target_auth_path), {})
+    if not isinstance(auth, dict):
+        auth = {}
+    codex = auth.get("codex")
+    current = codex.get("profile") if isinstance(codex, dict) else None
+    active_slug = active_slug or current
+    usable = {
+        slug: profile
+        for slug, profile in profiles.items()
+        if isinstance(profile, dict)
+        and isinstance(profile.get("access_token"), str)
+        and profile.get("access_token")
+    }
+    if active_slug not in usable:
+        active_slug = next((slug for slug in DEFAULT_PROFILE_SLUGS if slug in usable), None)
+    if active_slug is None:
+        return None
+
+    active = usable[active_slug]
+    codex = dict(codex or {})
+    codex.update({
+        "profile": active_slug,
+        "email": active.get("email"),
+        "plan": active.get("plan"),
+        "access_token": active.get("access_token"),
+        "refresh_token": active.get("refresh_token"),
+    })
+    auth["codex"] = codex
+    provider_state = auth.setdefault("providers", {}).setdefault("openai-codex", {})
+    provider_tokens = dict(provider_state.get("tokens") or {})
+    provider_tokens.update(codex)
+    provider_state["tokens"] = provider_tokens
+    provider_state["auth_mode"] = "chatgpt"
+    provider_state.pop("last_auth_error", None)
+    auth["active_provider"] = "openai-codex"
+
+    pool_root = auth.setdefault("credential_pool", {})
+    old_pool = pool_root.get("openai-codex")
+    old_pool = old_pool if isinstance(old_pool, list) else []
+    previous_by_slug: dict[str, dict[str, Any]] = {}
+    unrelated = []
+    for item in old_pool:
+        if not isinstance(item, dict):
+            continue
+        item_source = str(item.get("source") or "")
+        item_slug = str(item.get("profile") or item.get("label") or "")
+        if (
+            item_source.startswith("gptprof:")
+            or item_source.startswith("manual:gptprof:")
+            or item_source == "device_code"
+            or item_slug in usable
+        ):
+            if item_slug:
+                previous_by_slug[item_slug] = item
+            continue
+        unrelated.append(item)
+
+    ordered = [active_slug]
+    ordered.extend(slug for slug in DEFAULT_PROFILE_SLUGS if slug in usable and slug != active_slug)
+    ordered.extend(sorted(slug for slug in usable if slug not in ordered))
+    managed = [
+        _gptprof_pool_entry(
+            slug,
+            usable[slug],
+            priority=index,
+            active=(slug == active_slug),
+            reset_active_status=reset_active_status,
+            previous=previous_by_slug.get(slug),
+        )
+        for index, slug in enumerate(ordered)
+    ]
+    offset = len(managed)
+    pool_root["openai-codex"] = managed + [
+        {**item, "priority": offset + index}
+        for index, item in enumerate(unrelated)
+    ]
+    save_json(str(target_auth_path), auth)
+    return active_slug
 
 
 def sync_active_auth(slug: str, profile: dict[str, Any]) -> None:

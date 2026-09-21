@@ -76,6 +76,23 @@ quick_commands:
 
 Скрипт проверяет 5-часовое и недельное окно активного профиля. Он переключает **только OAuth-профиль**, когда доступное окно дошло до `≤5%` остатка или OpenAI вернул явную терминальную OAuth-ошибку (`token_invalidated`, `token_revoked`, `token_expired`). Временные timeout/429/5xx ошибки проверки не считаются исчерпанием лимита и не запускают переключение. Модель/provider не меняются.
 
+Native preference в `codex-account-preference.json` является источником истины: autoswitch синхронизирует его с `auth.json`, поэтому ручной `/gptprof` и фоновая ротация не расходятся.
+
+Для multiplex-профилей, которые должны следовать тому же gptprof-пулу, создайте явный allowlist `~/.hermes/gptprof-autoswitch-profiles.json`:
+
+```json
+{"version":1,"profiles":["hermesdev"]}
+```
+
+Каждый указанный named profile сохраняет собственный изолированный `auth.json`; autoswitch копирует в него только управляемый Codex-пул и preference, не заимствует root credentials и не трогает другие provider pools. В `profiles/<name>/config.yaml` обязательно:
+
+```yaml
+credential_pool_strategies:
+  openai-codex: fill_first
+```
+
+Если профиль отсутствует, manifest некорректен или стратегия отличается, autoswitch завершается с ошибкой вместо молчаливого использования устаревшего аккаунта.
+
 ### Callback (нажатие кнопки профиля)
 
 **Это происходит на уровне Hermes gateway**, а не в `send_buttons.py`.
