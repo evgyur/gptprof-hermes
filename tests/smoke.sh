@@ -6,6 +6,9 @@ echo "=== Python syntax ==="
 python3 -m py_compile "$ROOT/bin/codex-profile-manager.py"
 python3 -m py_compile "$ROOT/bin/send_buttons.py"
 python3 -m py_compile "$ROOT/bin/gptprof_autoswitch.py"
+python3 -m py_compile "$ROOT/bin/quota_card.py"
+python3 -m py_compile "$ROOT/bin/glmprof.py"
+python3 -m py_compile "$ROOT/bin/claudeprof.py"
 
 ROOT="$ROOT" python3 - <<'PY'
 import importlib.util

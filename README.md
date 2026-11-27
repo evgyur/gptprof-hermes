@@ -20,6 +20,8 @@
 | `/gptt` | Быстрый переход на `gpt-5.5` через Codex, **persistent** (`--global`) |
 | `/mmfast` | Переключает обратно на MiniMax-M2.7 (high reasoning), **persistent** (`--global`) |
 | Autoswitch | Автоматически переезжает на самый здоровый профиль, если у текущего 5ч или неделя ≤5% остатка |
+| `/glmprof` | Карточка остатка Z.ai GLM Coding Plan: 5 hours, Weekly, инструменты |
+| `/claudeprof` | Карточка остатка Claude: 5 hours, Weekly и отдельные недельные лимиты по моделям |
 
 ### Установка
 
@@ -92,6 +94,49 @@ credential_pool_strategies:
 ```
 
 Если профиль отсутствует, manifest некорректен или стратегия отличается, autoswitch завершается с ошибкой вместо молчаливого использования устаревшего аккаунта.
+
+### Карточки лимитов других провайдеров: `/glmprof`, `/claudeprof`
+
+Те же карточки остатка, но для Z.ai GLM Coding Plan и подписки Claude. Только чтение: ничего не переключают и не меняют.
+
+```text
+⚡ Z.AI · PRO
+🟢 Квота доступна
+┈
+5 hours:
+🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜
+Осталось 66%
+↻ 27 ноября, 05:37 МСК
+
+Weekly
+🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜
+Осталось 94%
+↻ 3 декабря, 17:33 МСК
+┈
+🛠 Инструменты · осталось 1000/1000 запросов
+🟢 Свежий API · 03:15 МСК
+```
+
+Одна клетка — 10% остатка, неполный десяток не закрашивается. Показывается только остаток. Если исчерпан недельный лимит, заголовок 🔴 даже при живом 5-часовом окне. `/claudeprof` показывает отдельным блоком каждый недельный лимит по модели (например, Fable) и у каждого сброса пишет, через сколько он наступит.
+
+| Команда | Источник данных |
+|---------|-----------------|
+| `/glmprof` | `GET api.z.ai/api/monitor/usage/quota/limit` + `/api/biz/subscription/list`. Ключ: `ZAI_API_KEY` из окружения или из контейнера роутера (`GLMPROF_ZAI_CONTAINER=<имя>`) |
+| `/claudeprof` | Локальный probe-модуль `CLAUDEPROF_PROBE=<path.py>` с функцией `fetch()`, которая возвращает объект usage Claude (`limits`: `session`, `weekly_all`, `weekly_scoped`). Заголовок можно задать `CLAUDEPROF_TITLE` |
+
+```yaml
+quick_commands:
+  glmprof:
+    type: exec
+    command: GLMPROF_ZAI_CONTAINER=litellm /usr/bin/python3 ~/gptprof-hermes/bin/glmprof.py
+    allowed_origins: [telegram:<owner_chat_id>]
+  claudeprof:
+    type: exec
+    command: CLAUDEPROF_PROBE=~/.local/bin/claude_usage_probe.py /usr/bin/python3 ~/gptprof-hermes/bin/claudeprof.py
+    allowed_origins: [telegram:<owner_chat_id>]
+```
+
+Лимиты — приватные данные: ограничивайте команды своим чатом через `allowed_origins`. Ключи остаются в памяти скрипта и не печатаются. Общий рендер карточек — `bin/quota_card.py`.
 
 ### Callback (нажатие кнопки профиля)
 
@@ -274,6 +319,9 @@ Fetched from `https://chatgpt.com/backend-api/wham/usage` with 15-minute local c
 gptprof-hermes/
 ├── bin/
 │   ├── codex-profile-manager.py   # upstream profile manager CLI
+│   ├── glmprof.py                 # /glmprof: Z.ai GLM quota card
+│   ├── claudeprof.py              # /claudeprof: Claude quota card with per-model limits
+│   ├── quota_card.py              # shared cell-bar card rendering
 │   ├── refresh_profiles.py        # local OAuth refresh timer target
 │   └── send_buttons.py            # Hermes-native card sender (sends card only)
 ├── plugin/
@@ -283,7 +331,8 @@ gptprof-hermes/
 ├── references/
 │   └── callback-behavior.md        # details on button callback handling
 ├── tests/
-│   └── smoke.sh                    # syntax + secret-pattern test
+│   ├── smoke.sh                    # syntax + secret-pattern test
+│   └── test_quota_cards.py         # /glmprof and /claudeprof rendering tests
 ├── assets/
 │   └── gptprof-telegram-status.jpg
 ├── README.md
@@ -299,6 +348,8 @@ gptprof-hermes/
 | `/gptprof` | Показать карточку с кнопками и остатком % |
 | `/gptt` | Перейти на gpt-5.5 (Codex route), persistent |
 | `/mmfast` | Вернуться на MiniMax-M2.7, persistent |
+| `/glmprof` | Остаток Z.ai GLM Coding Plan (read-only) |
+| `/claudeprof` | Остаток Claude, Fable и другие лимиты по моделям отдельно (read-only) |
 | `codex-profile-manager.py status` | CLI: показать статус всех профилей |
 | `codex-profile-manager.py autoswitch` | CLI: автопереключение при исчерпании |
 | `codex-profile-manager.py switch <slug>` | CLI: переключить на профиль |

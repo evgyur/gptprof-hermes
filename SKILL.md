@@ -21,6 +21,8 @@ Hermes-native skill for ChatGPT profile management: Telegram card with inline bu
 | `/mmfast` | Switch back to `MiniMax-M2.7` with high reasoning, **persistent** (`--global`) |
 | `/gptprof status` | Full CLI status via `codex-profile-manager.py status` |
 | `/gptprof refresh` | Force-refresh usage cache |
+| `/glmprof` | Z.ai GLM Coding Plan quota card (5 hours, Weekly, tool requests); read-only |
+| `/claudeprof` | Claude quota card: 5 hours, Weekly and each per-model weekly limit (e.g. Fable) as its own block, with time until each reset; read-only |
 | `/gptprof autoswitch` | Run autoswitch logic (switches when active 5h or weekly remaining is ≤5%, or OpenAI returns an explicit terminal OAuth error; transient timeout/429/5xx probe errors never count as quota exhaustion) |
 
 ## How the Card Works
@@ -148,6 +150,21 @@ quick_commands:
     type: exec
     command: /opt/hermes-agent/venv/bin/python3 ~/.local/bin/send_buttons.py
 ```
+
+Provider quota cards (`bin/glmprof.py`, `bin/claudeprof.py`, shared `bin/quota_card.py`):
+
+```yaml
+  glmprof:
+    type: exec
+    command: GLMPROF_ZAI_CONTAINER=<litellm-container> /usr/bin/python3 ~/gptprof-hermes/bin/glmprof.py
+    allowed_origins: [telegram:<owner_chat_id>]
+  claudeprof:
+    type: exec
+    command: CLAUDEPROF_PROBE=<probe.py with fetch()> /usr/bin/python3 ~/gptprof-hermes/bin/claudeprof.py
+    allowed_origins: [telegram:<owner_chat_id>]
+```
+
+`/glmprof` key source: `ZAI_API_KEY` env, else `ZAI_API_KEY` read from the named container's environment (kept in memory, never printed). Windows are classified by `(type, unit, number)`: `TOKENS_LIMIT` 3/5 = 5 hours, 6/1 = weekly, `TIME_LIMIT` 5/1 = tool requests. `/claudeprof` renders whatever `fetch()` returns; credentials stay in the probe. Card contract: ten-cell bar of remaining capacity (floored), `Осталось N%`, `↻` reset in MSK, remaining only (no used %), weekly exhaustion overrides five-hour availability in the headline. Restrict both with `allowed_origins`; quotas are private.
 
 **Both aliases use `--global`** — this is what makes them survive gateway restarts. Without `--global`, the switch is session-only and resets on restart.
 
