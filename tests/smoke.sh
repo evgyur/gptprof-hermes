@@ -9,6 +9,7 @@ python3 -m py_compile "$ROOT/bin/gptprof_autoswitch.py"
 python3 -m py_compile "$ROOT/bin/quota_card.py"
 python3 -m py_compile "$ROOT/bin/glmprof.py"
 python3 -m py_compile "$ROOT/bin/claudeprof.py"
+python3 -m py_compile "$ROOT/bin/gemprof.py"
 
 ROOT="$ROOT" python3 - <<'PY'
 import importlib.util

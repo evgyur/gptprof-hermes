@@ -22,6 +22,7 @@
 | Autoswitch | Автоматически переезжает на самый здоровый профиль, если у текущего 5ч или неделя ≤5% остатка |
 | `/glmprof` | Карточка остатка Z.ai GLM Coding Plan: 5 hours, Weekly, инструменты |
 | `/claudeprof` | Карточка остатка Claude: 5 hours, Weekly и отдельные недельные лимиты по моделям |
+| `/gemprof` | Остаток Antigravity: отдельные группы Gemini и Claude/GPT, только окна, возвращённые Google |
 
 ### Установка
 
@@ -95,7 +96,7 @@ credential_pool_strategies:
 
 Если профиль отсутствует, manifest некорректен или стратегия отличается, autoswitch завершается с ошибкой вместо молчаливого использования устаревшего аккаунта.
 
-### Карточки лимитов других провайдеров: `/glmprof`, `/claudeprof`
+### Карточки лимитов других провайдеров: `/glmprof`, `/claudeprof`, `/gemprof`
 
 Те же карточки остатка, но для Z.ai GLM Coding Plan и подписки Claude. Только чтение: ничего не переключают и не меняют.
 
@@ -137,6 +138,23 @@ quick_commands:
 ```
 
 Лимиты — приватные данные: ограничивайте команды своим чатом через `allowed_origins`. Ключи остаются в памяти скрипта и не печатаются. Общий рендер карточек — `bin/quota_card.py`.
+
+#### Antigravity: `/gemprof`
+
+`bin/gemprof.py` читает официальный `agy -p /usage --output-format json`: это встроенная команда проверки квот, не запрос к модели. Проверяет `SUCCESS`, `command.name=usage`, ноль ходов и нулевые счётчики токенов; неподтверждённые данные не показывает как доступную квоту. OAuth остаётся внутри существующего CLI. Скрипт не устанавливает CLI, не входит в аккаунт, не переключает модель и не добавляет расписание.
+
+```yaml
+quick_commands:
+  gemprof:
+    type: exec
+    command: /usr/bin/python3 ~/gptprof-hermes/bin/gemprof.py
+    timeout_seconds: 60
+    allowed_origins: [telegram:<owner_chat_id>]
+```
+
+Требуются установленный Antigravity CLI с уже настроенным аккаунтом и поддержкой JSON `/usage`, Python 3.10+ и соседний `bin/quota_card.py`. По умолчанию используется `agy` из `PATH`; `GEMPROF_AGY` может задавать один путь к CLI или вашему wrapper, который сохраняет нужные HOME, прокси и ограничения выхода. Это не shell-команда и не место для дополнительных флагов. `GEMPROF_TITLE` задаёт заголовок, `GEMPROF_ALLOWED_ORIGIN=telegram:<owner_chat_id>:<thread_id>` дополнительно ограничивает точную тему до обращения к провайдеру.
+
+Группы Gemini и Claude/GPT не смешиваются; `0%` сохраняется, отсутствующее 5h не выдумывается, epoch 1970 означает неуказанный reset. Истёкшее время сброса не считается подтверждением обновления квоты. `/gemprof` получает свежие данные при каждом вызове без кеша; Telegram ingress проверяется отдельно от локального запуска. Подробнее: [Antigravity quota card](references/antigravity-quota.md).
 
 ### Callback (нажатие кнопки профиля)
 
@@ -321,6 +339,7 @@ gptprof-hermes/
 │   ├── codex-profile-manager.py   # upstream profile manager CLI
 │   ├── glmprof.py                 # /glmprof: Z.ai GLM quota card
 │   ├── claudeprof.py              # /claudeprof: Claude quota card with per-model limits
+│   ├── gemprof.py                 # /gemprof: native Antigravity quota, no model turn
 │   ├── quota_card.py              # shared cell-bar card rendering
 │   ├── refresh_profiles.py        # local OAuth refresh timer target
 │   └── send_buttons.py            # Hermes-native card sender (sends card only)
@@ -332,6 +351,7 @@ gptprof-hermes/
 │   └── callback-behavior.md        # details on button callback handling
 ├── tests/
 │   ├── smoke.sh                    # syntax + secret-pattern test
+│   ├── test_gemprof.py              # Antigravity schema, isolation and collector tests
 │   └── test_quota_cards.py         # /glmprof and /claudeprof rendering tests
 ├── assets/
 │   └── gptprof-telegram-status.jpg
@@ -350,6 +370,7 @@ gptprof-hermes/
 | `/mmfast` | Вернуться на MiniMax-M2.7, persistent |
 | `/glmprof` | Остаток Z.ai GLM Coding Plan (read-only) |
 | `/claudeprof` | Остаток Claude, Fable и другие лимиты по моделям отдельно (read-only) |
+| `/gemprof` | Остаток Antigravity по группам Gemini и Claude/GPT (read-only, без генерации) |
 | `codex-profile-manager.py status` | CLI: показать статус всех профилей |
 | `codex-profile-manager.py autoswitch` | CLI: автопереключение при исчерпании |
 | `codex-profile-manager.py switch <slug>` | CLI: переключить на профиль |

@@ -23,6 +23,7 @@ Hermes-native skill for ChatGPT profile management: Telegram card with inline bu
 | `/gptprof refresh` | Force-refresh usage cache |
 | `/glmprof` | Z.ai GLM Coding Plan quota card (5 hours, Weekly, tool requests); read-only |
 | `/claudeprof` | Claude quota card: 5 hours, Weekly and each per-model weekly limit (e.g. Fable) as its own block, with time until each reset; read-only |
+| `/gemprof` | Antigravity quota card: separate Gemini and Claude/GPT groups, native `/usage`, no model turn; read-only |
 | `/gptprof autoswitch` | Run autoswitch logic (switches when active 5h or weekly remaining is ≤5%, or OpenAI returns an explicit terminal OAuth error; transient timeout/429/5xx probe errors never count as quota exhaustion) |
 
 ## How the Card Works
@@ -151,7 +152,7 @@ quick_commands:
     command: /opt/hermes-agent/venv/bin/python3 ~/.local/bin/send_buttons.py
 ```
 
-Provider quota cards (`bin/glmprof.py`, `bin/claudeprof.py`, shared `bin/quota_card.py`):
+Provider quota cards (`bin/glmprof.py`, `bin/claudeprof.py`, `bin/gemprof.py`, shared `bin/quota_card.py`):
 
 ```yaml
   glmprof:
@@ -162,9 +163,16 @@ Provider quota cards (`bin/glmprof.py`, `bin/claudeprof.py`, shared `bin/quota_c
     type: exec
     command: CLAUDEPROF_PROBE=<probe.py with fetch()> /usr/bin/python3 ~/gptprof-hermes/bin/claudeprof.py
     allowed_origins: [telegram:<owner_chat_id>]
+  gemprof:
+    type: exec
+    command: /usr/bin/python3 ~/gptprof-hermes/bin/gemprof.py
+    timeout_seconds: 60
+    allowed_origins: [telegram:<owner_chat_id>]
 ```
 
 `/glmprof` key source: `ZAI_API_KEY` env, else `ZAI_API_KEY` read from the named container's environment (kept in memory, never printed). Windows are classified by `(type, unit, number)`: `TOKENS_LIMIT` 3/5 = 5 hours, 6/1 = weekly, `TIME_LIMIT` 5/1 = tool requests. `/claudeprof` renders whatever `fetch()` returns; credentials stay in the probe. Card contract: ten-cell bar of remaining capacity (floored), `Осталось N%`, `↻` reset in MSK, remaining only (no used %), weekly exhaustion overrides five-hour availability in the headline. Restrict both with `allowed_origins`; quotas are private.
+
+`/gemprof` calls the fixed native `agy -p /usage --output-format json` with no model turn. Keep credentials in the existing CLI; set `GEMPROF_AGY` to one executable path for your operator-owned wrapper if necessary, and `GEMPROF_TITLE` for the heading. `GEMPROF_ALLOWED_ORIGIN=platform:chat_id:thread_id` optionally restricts the exact topic before any CLI call. Do not copy private auth, proxy credentials, runtime paths or destination IDs into this repository. Gemini and Claude/GPT buckets remain independent; absent windows are omitted, zero stays zero, epoch reset is unset, and expired resets do not prove renewed quota. No scheduler, model switch or CLI installation is performed. See [Antigravity quota card](references/antigravity-quota.md) for setup, schema and timeout boundaries.
 
 **Both aliases use `--global`** — this is what makes them survive gateway restarts. Without `--global`, the switch is session-only and resets on restart.
 

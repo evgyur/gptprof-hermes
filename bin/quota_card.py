@@ -1,4 +1,4 @@
-"""Shared rendering for provider quota cards (/glmprof, /claudeprof).
+"""Shared rendering for provider quota cards (/glmprof, /claudeprof, /gemprof).
 
 Card style: a ten-cell remaining-capacity bar (🟩 filled, ⬜ empty), a separate
 «Осталось N%» line and a ↻ reset row in Moscow time. Cells are floored, so 99%
