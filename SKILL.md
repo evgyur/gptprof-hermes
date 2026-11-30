@@ -26,6 +26,14 @@ Hermes-native skill for ChatGPT profile management: Telegram card with inline bu
 | `/gemprof` | Antigravity quota card: separate Gemini and Claude/GPT groups, native `/usage`, no model turn; read-only |
 | `/gptprof autoswitch` | Run autoswitch logic (switches when active 5h or weekly remaining is ≤5%, or OpenAI returns an explicit terminal OAuth error; transient timeout/429/5xx probe errors never count as quota exhaustion) |
 
+## Register existing quota commands across named profiles
+
+Use `bin/register_prof_commands.py --home ~/.hermes` for a dry-run inventory of locally configured `*prof` quick commands. With explicit owner approval, add `--apply --hermes /path/to/managed/hermes`; the native config setter is used for each profile and unrelated values are checked. Add `--all-authorized-chats` only when removing per-command origin pins was explicitly requested and the existing gateway caller policy already protects private quota commands on every enabled transport. That option is not a new caller-authentication gate.
+
+This shares command definitions, not credentials, account registries or model preferences. Conflicting definitions fail closed; identical registrations are skipped. A failure may leave partial native writes, so reconcile their local config backups before retrying. Pass the primary home, never infer it from an arbitrary named profile. Gateway hot reload/restart behavior remains version-specific and is not changed by this helper.
+
+External names such as `/opusprof` and `/qwenprof` are included only if the operator already configured them. Their specialist skills/probes remain external dependencies; this repository does not bundle them or turn cached quota into a live read. Existing `/gptprof` delivery remains at `GPTPROF_CHAT_ID`. See the README for invocation examples and explicit origin-pin semantics.
+
 ## How the Card Works
 
 1. `send_buttons.py` reads profile tokens from `$HERMES_HCP/*.json`

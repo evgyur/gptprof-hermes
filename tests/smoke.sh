@@ -10,6 +10,8 @@ python3 -m py_compile "$ROOT/bin/quota_card.py"
 python3 -m py_compile "$ROOT/bin/glmprof.py"
 python3 -m py_compile "$ROOT/bin/claudeprof.py"
 python3 -m py_compile "$ROOT/bin/gemprof.py"
+python3 -m py_compile "$ROOT/bin/register_prof_commands.py"
+python3 -m unittest discover -s "$ROOT/tests" -p 'test_register_prof_commands.py' -v
 
 ROOT="$ROOT" python3 - <<'PY'
 import importlib.util
