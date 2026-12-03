@@ -37,6 +37,8 @@ External names such as `/opusprof` and `/qwenprof` are included only if the oper
 
 ## VClaude cabinet quota
 
+Render the card with a `⚡` heading, availability status, `┈` separators, a ten-cell remaining-unit bar and `Осталось N%`. Keep the absolute remainder and observation time. For package expiry show its Moscow timestamp and countdown, not a fictional 5h/Weekly reset. Keep queued units outside the active remainder and preserve used units/concurrency. Distinguish no active package, exhausted package and unknown/elapsed expiry. `render(data, now=...)` accepts a fixed clock for deterministic formatting tests.
+
 Use `bin/vclaudeprof.py` with an operator-owned `VCLAUDEPROF_PROBE` exporting `fetch() -> dict` and an explicit private `VCLAUDEPROF_ALLOWED_ORIGIN`. Preserve native caller authorization. The bundled browser helper consumes an already admitted context; it does not connect/launch/login or export cookies. Verify the expected provider account before reading cabinet usage, retain freshness and schema gates, and separate active from waiting units. Never substitute `/opusprof`, Claude/Demi subscription windows or the inference API key as proof of cabinet access. No real account state is bundled. Setup and verification: [VClaude usage](references/vclaude-usage.md).
 
 ## How the Card Works

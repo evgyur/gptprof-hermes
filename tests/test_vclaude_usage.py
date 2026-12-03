@@ -37,4 +37,21 @@ class UsageTests(unittest.TestCase):
   with self.assertRaises(UsageUnavailable):normalize(d,NOW)
  def test_no_mutation(self):
   d=fixture();old=copy.deepcopy(d);normalize(d,NOW);self.assertEqual(d,old)
+ def test_card_style(self):
+  text=render(normalize(fixture(),NOW),NOW)
+  self.assertTrue(text.startswith('⚡ VClaude\n┈'))
+  self.assertIn('🟩'*7+'⬜'*3,text)
+  self.assertIn('Осталось 75%',text)
+  self.assertIn('через 30 д 0 ч',text)
+  self.assertNotIn('Сброс',text)
+ def test_card_zero_and_full(self):
+  for used,cells,state in [(100,0,'🔴 Лимит исчерпан'),(0,10,'🟢 Квота доступна')]:
+   d=fixture();d['connections'][0]['used_units']=used
+   text=render(normalize(d,NOW),NOW)
+   self.assertIn('🟩'*cells+'⬜'*(10-cells),text);self.assertIn(state,text)
+ def test_card_missing_and_elapsed_expiry(self):
+  d=normalize(fixture(),NOW);d['nearest_expiry']=None
+  self.assertIn('Окончание пакетов: не указано',render(d,NOW))
+  d['nearest_expiry']=NOW.isoformat()
+  self.assertIn('срок прошёл',render(d,NOW))
 if __name__=='__main__':unittest.main()

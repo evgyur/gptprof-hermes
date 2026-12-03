@@ -39,15 +39,46 @@ def normalize(data,now=None):
     return {'reported_limit_units':limit,'reported_used_units':used,'limit_units':active_limit,'used_units':active_used,'remaining_units':max(0,active_limit-active_used),'overused_units':max(0,active_used-active_limit),'remaining_percent':str(Decimal(max(0,active_limit-active_used))*100/Decimal(active_limit)) if active_limit else None,'queued_units':queued_limit,'parallel_requests':parallel,'nearest_expiry':expiry,'generated_at':generated.isoformat(),'connections':connections}
 
 def number(n):return f'{n:,}'.replace(',',' ')
-def render(data):
-    lines=['VClaude · остаток лимита','',f'┈ Осталось: {number(data["remaining_units"])} юнитов из {number(data["limit_units"])}.']
-    if data['remaining_percent'] is not None:
-        value=Decimal(data['remaining_percent']);pct=f'{value:.1f}'.replace('.',',');lines.append(f'┈ Доступно: {pct}%.')
-    lines.append(f'┈ Использовано: {number(data["used_units"])} юнитов.')
-    if data['overused_units']:lines.append(f'┈ Превышение лимита: {number(data["overused_units"])} юнитов.')
-    if data['queued_units']:lines.append(f'┈ В очереди: ещё {number(data["queued_units"])} юнитов; в доступный остаток не включены.')
-    lines.append(f'┈ Параллельных запросов: {data["parallel_requests"]}.')
+MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+          'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+
+
+def render(data, now=None):
+    now = now or datetime.now(timezone.utc)
+    percent = data['remaining_percent']
+    remaining = data['remaining_units']
+    state = ('⚪ Активных пакетов нет' if not data['limit_units'] else
+             '🔴 Лимит исчерпан' if not remaining else '🟢 Квота доступна')
+    lines = ['⚡ VClaude', '┈', 'Пакеты юнитов', state, '', 'Остаток']
+    if percent is not None:
+        value = Decimal(percent)
+        cells = max(0, min(10, int(value // 10)))
+        lines += ['🟩' * cells + '⬜' * (10 - cells),
+                  f'Осталось {value:.1f}'.removesuffix('.0') + '%']
+    else:
+        lines.append('⚪ Процент недоступен — активных пакетов нет')
+    lines.append(f'{number(remaining)} юнитов из {number(data["limit_units"])}')
     if data['nearest_expiry']:
-        expiry=timestamp(data['nearest_expiry']).astimezone(MSK);lines.append(f'┈ Ближайшее окончание пакета: {expiry:%d.%m.%Y в %H:%M} МСК.')
-    observed=timestamp(data['generated_at']).astimezone(MSK);lines+=['',f'Данные VClaude на {observed:%d.%m, %H:%M} МСК.']
+        expiry = timestamp(data['nearest_expiry']).astimezone(MSK)
+        stamp = f'{expiry.day} {MONTHS[expiry.month - 1]} {expiry.year}, {expiry:%H:%M} МСК'
+        seconds = (expiry - now).total_seconds()
+        if seconds <= 0:
+            left = 'срок прошёл'
+        else:
+            minutes = int((Decimal(str(seconds)) / 60).to_integral_value(rounding='ROUND_CEILING'))
+            days, rest = divmod(minutes, 1440)
+            hours, mins = divmod(rest, 60)
+            left = 'через ' + (f'{days} д {hours} ч' if days else f'{hours} ч {mins:02d} мин')
+        lines.append('⏳ Ближайшее окончание: ' + stamp + ' · ' + left)
+    else:
+        lines.append('⏳ Окончание пакетов: не указано')
+    lines += ['┈', f'Использовано: {number(data["used_units"])} юнитов']
+    if data['overused_units']:
+        lines.append(f'Превышение лимита: {number(data["overused_units"])} юнитов')
+    if data['queued_units']:
+        lines += [f'В очереди: {number(data["queued_units"])} юнитов',
+                  'В доступный остаток не включены']
+    lines.append(f'Параллельных запросов: {data["parallel_requests"]}')
+    observed = timestamp(data['generated_at']).astimezone(MSK)
+    lines += ['┈', f'🟢 Свежие данные VClaude · {observed:%d.%m, %H:%M} МСК']
     return '\n'.join(lines)
