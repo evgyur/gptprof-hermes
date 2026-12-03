@@ -24,6 +24,7 @@ Hermes-native skill for ChatGPT profile management: Telegram card with inline bu
 | `/glmprof` | Z.ai GLM Coding Plan quota card (5 hours, Weekly, tool requests); read-only |
 | `/claudeprof` | Claude quota card: 5 hours, Weekly and each per-model weekly limit (e.g. Fable) as its own block, with time until each reset; read-only |
 | `/gemprof` | Antigravity quota card: separate Gemini and Claude/GPT groups, native `/usage`, no model turn; read-only |
+| `/vclaudeprof` | VClaude cabinet units: active remainder, separate queued packages, expiry and concurrency; never Demi usage; read-only |
 | `/gptprof autoswitch` | Run autoswitch logic (switches when active 5h or weekly remaining is ≤5%, or OpenAI returns an explicit terminal OAuth error; transient timeout/429/5xx probe errors never count as quota exhaustion) |
 
 ## Register existing quota commands across named profiles
@@ -33,6 +34,10 @@ Use `bin/register_prof_commands.py --home ~/.hermes` for a dry-run inventory of 
 This shares command definitions, not credentials, account registries or model preferences. Conflicting definitions fail closed; identical registrations are skipped. A failure may leave partial native writes, so reconcile their local config backups before retrying. Pass the primary home, never infer it from an arbitrary named profile. Gateway hot reload/restart behavior remains version-specific and is not changed by this helper.
 
 External names such as `/opusprof` and `/qwenprof` are included only if the operator already configured them. Their specialist skills/probes remain external dependencies; this repository does not bundle them or turn cached quota into a live read. Existing `/gptprof` delivery remains at `GPTPROF_CHAT_ID`. See the README for invocation examples and explicit origin-pin semantics.
+
+## VClaude cabinet quota
+
+Use `bin/vclaudeprof.py` with an operator-owned `VCLAUDEPROF_PROBE` exporting `fetch() -> dict` and an explicit private `VCLAUDEPROF_ALLOWED_ORIGIN`. Preserve native caller authorization. The bundled browser helper consumes an already admitted context; it does not connect/launch/login or export cookies. Verify the expected provider account before reading cabinet usage, retain freshness and schema gates, and separate active from waiting units. Never substitute `/opusprof`, Claude/Demi subscription windows or the inference API key as proof of cabinet access. No real account state is bundled. Setup and verification: [VClaude usage](references/vclaude-usage.md).
 
 ## How the Card Works
 
